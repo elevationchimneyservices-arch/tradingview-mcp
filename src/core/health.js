@@ -3,7 +3,7 @@
  */
 import { getClient, getTargetInfo, evaluate } from '../connection.js';
 import { existsSync } from 'fs';
-import { execSync, spawn } from 'child_process';
+import { execSync, execFileSync, spawn } from 'child_process';
 
 export async function healthCheck() {
   await getClient();
@@ -219,8 +219,19 @@ export async function launch({ port, kill_existing } = {}) {
     } catch { /* may not be running */ }
   }
 
-  const child = spawn(tvPath, [`--remote-debugging-port=${cdpPort}`], { detached: true, stdio: 'ignore' });
-  child.unref();
+  let child = { pid: null };
+  if (platform === 'darwin' && tvPath.includes('.app/')) {
+    // Launch through `open` so launchd starts the app at normal foreground
+    // QoS. A direct spawn() inherits this process's priority — when the MCP
+    // runs under a background launchd job, TradingView comes up App-Napped
+    // (state SN) and macOS throttles/evicts its renderers, which then hang
+    // every CDP call.
+    const appPath = tvPath.replace(/\/Contents\/MacOS\/.*$/, '');
+    execFileSync('open', ['-a', appPath, '--args', `--remote-debugging-port=${cdpPort}`], { timeout: 15000 });
+  } else {
+    child = spawn(tvPath, [`--remote-debugging-port=${cdpPort}`], { detached: true, stdio: 'ignore' });
+    child.unref();
+  }
 
   for (let i = 0; i < 15; i++) {
     await new Promise(r => setTimeout(r, 1000));
